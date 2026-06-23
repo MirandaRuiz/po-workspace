@@ -1,7 +1,29 @@
 'use client'
-import { useState, useEffect, useRef } from 'react'
-import { load, save, KEYS } from '@/lib/storage'
+import { useState, useRef, useMemo, useSyncExternalStore } from 'react'
+import { save, KEYS } from '@/lib/storage'
 import type { DayEntry, Meeting, DumpItem } from '@/lib/storage'
+
+function makeStore<T>(key: string, defaultValue: T) {
+  type Listener = () => void
+  const listeners = new Set<Listener>()
+  let cache: { raw: string | null; value: T } | null = null
+  return {
+    subscribe(cb: Listener): () => void {
+      listeners.add(cb)
+      return () => { listeners.delete(cb) }
+    },
+    getSnapshot(): T {
+      const raw = typeof window !== 'undefined' ? localStorage.getItem(key) : null
+      if (cache !== null && cache.raw === raw) return cache.value
+      let value: T
+      try { value = (JSON.parse(raw || 'null') ?? defaultValue) as T } catch { value = defaultValue }
+      cache = { raw, value }
+      return value
+    },
+    getServerSnapshot(): T { return defaultValue },
+    set(value: T): void { save(key, value); cache = null; listeners.forEach(cb => cb()) },
+  }
+}
 
 const CATEGORY_COLOR: Record<string, string> = {
   tarea: '#6366f1', nota: '#64748b', reunion: '#f59e0b',
@@ -21,21 +43,15 @@ function formatDate(key: string) {
   })
 }
 
-function loadAllDays(): Record<string, DayEntry> {
-  return load<Record<string, DayEntry>>(KEYS.daily, {})
-}
-
-function saveAllDays(days: Record<string, DayEntry>) {
-  save(KEYS.daily, days)
-}
 
 function emptyDay(date: string): DayEntry {
   return { date, top3: ['', '', ''], meetings: [], brainDump: [], comments: '' }
 }
 
 export default function DailyLogPage() {
+  const store = useMemo(() => makeStore<Record<string, DayEntry>>(KEYS.daily, {}), [])
   const [selectedDate, setSelectedDate] = useState(todayKey())
-  const [allDays, setAllDays] = useState<Record<string, DayEntry>>({})
+  const allDays = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getServerSnapshot)
   const [dumpInput, setDumpInput] = useState('')
   const [classifying, setClassifying] = useState(false)
   const [newMeeting, setNewMeeting] = useState({ time: '', title: '' })
@@ -43,14 +59,10 @@ export default function DailyLogPage() {
   const [searchQuery, setSearchQuery] = useState('')
   const dumpRef = useRef<HTMLTextAreaElement>(null)
 
-  useEffect(() => { setAllDays(loadAllDays()) }, [])
-
   const day = allDays[selectedDate] ?? emptyDay(selectedDate)
 
   function updateDay(updated: DayEntry) {
-    const next = { ...allDays, [selectedDate]: updated }
-    setAllDays(next)
-    saveAllDays(next)
+    store.set({ ...allDays, [selectedDate]: updated })
   }
 
   function setTop3(idx: number, val: string) {

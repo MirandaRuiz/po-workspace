@@ -1,7 +1,29 @@
 'use client'
-import { useState, useEffect } from 'react'
+import { useState, useMemo, useSyncExternalStore } from 'react'
 import { load, save, KEYS } from '@/lib/storage'
 import type { WeekEntry, WeekPriority } from '@/lib/storage'
+
+function makeStore<T>(key: string, defaultValue: T) {
+  type Listener = () => void
+  const listeners = new Set<Listener>()
+  let cache: { raw: string | null; value: T } | null = null
+  return {
+    subscribe(cb: Listener): () => void {
+      listeners.add(cb)
+      return () => { listeners.delete(cb) }
+    },
+    getSnapshot(): T {
+      const raw = typeof window !== 'undefined' ? localStorage.getItem(key) : null
+      if (cache !== null && cache.raw === raw) return cache.value
+      let value: T
+      try { value = (JSON.parse(raw || 'null') ?? defaultValue) as T } catch { value = defaultValue }
+      cache = { raw, value }
+      return value
+    },
+    getServerSnapshot(): T { return defaultValue },
+    set(value: T): void { save(key, value); cache = null; listeners.forEach(cb => cb()) },
+  }
+}
 
 function getWeekKey(date = new Date()) {
   const d = new Date(date)
@@ -34,34 +56,24 @@ function offsetWeek(weekKey: string, offset: number): string {
   return getWeekKey(start)
 }
 
-function loadWeeks(): Record<string, WeekEntry> {
-  return load<Record<string, WeekEntry>>(KEYS.weeks, {})
-}
-
-function saveWeeks(weeks: Record<string, WeekEntry>) {
-  save(KEYS.weeks, weeks)
-}
 
 function emptyWeek(weekKey: string): WeekEntry {
   return { weekKey, priorities: [], summary: undefined }
 }
 
 export default function PriorityWeekPage() {
+  const store = useMemo(() => makeStore<Record<string, WeekEntry>>(KEYS.weeks, {}), [])
   const [currentWeek, setCurrentWeek] = useState(getWeekKey())
-  const [allWeeks, setAllWeeks] = useState<Record<string, WeekEntry>>({})
+  const allWeeks = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getServerSnapshot)
   const [newPriority, setNewPriority] = useState('')
   const [generating, setGenerating] = useState(false)
   const [updateInputs, setUpdateInputs] = useState<Record<string, string>>({})
-
-  useEffect(() => { setAllWeeks(loadWeeks()) }, [])
 
   const week = allWeeks[currentWeek] ?? emptyWeek(currentWeek)
   const isCurrentWeek = currentWeek === getWeekKey()
 
   function updateWeek(updated: WeekEntry) {
-    const next = { ...allWeeks, [currentWeek]: updated }
-    setAllWeeks(next)
-    saveWeeks(next)
+    store.set({ ...allWeeks, [currentWeek]: updated })
   }
 
   function addPriority() {

@@ -1,5 +1,5 @@
 'use client'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo, useSyncExternalStore } from 'react'
 import {
   DndContext, DragEndEvent, DragOverEvent, DragStartEvent,
   PointerSensor, useSensor, useSensors, DragOverlay, closestCorners,
@@ -35,21 +35,62 @@ const PRIORITY_CONFIG: Record<TicketPriority, { label: string; color: string; ic
 
 // ---- Storage helpers ----
 
-function loadTickets(): Ticket[] {
-  return load<Ticket[]>(KEYS.backlog, [])
-}
-function saveTickets(t: Ticket[]) { save(KEYS.backlog, t) }
-
 function nextKey(): string {
   const n = load<number>(KEYS.ticketCounter, 0) + 1
   save(KEYS.ticketCounter, n)
   return `APX-${n}`
 }
 
+function makeStore<T>(key: string, defaultValue: T) {
+  type Listener = () => void
+  const listeners = new Set<Listener>()
+  let cache: { raw: string | null; value: T } | null = null
+  return {
+    subscribe(cb: Listener): () => void {
+      listeners.add(cb)
+      return () => { listeners.delete(cb) }
+    },
+    getSnapshot(): T {
+      const raw = typeof window !== 'undefined' ? localStorage.getItem(key) : null
+      if (cache !== null && cache.raw === raw) return cache.value
+      let value: T
+      try { value = (JSON.parse(raw || 'null') ?? defaultValue) as T } catch { value = defaultValue }
+      cache = { raw, value }
+      return value
+    },
+    getServerSnapshot(): T { return defaultValue },
+    set(value: T): void { save(key, value); cache = null; listeners.forEach(cb => cb()) },
+  }
+}
+
+// ---- Brain Dump import (pure merge, no side effects) ----
+
+type BrainDumpEntry = { id: string; content: string; category: string; priority: string; tags: string[]; createdAt: string }
+
+function mergeTicketsWithDumps(existing: Ticket[], dumps: BrainDumpEntry[]): Ticket[] | null {
+  const existingIds = new Set(existing.map(t => t.id))
+  const toImport = dumps.filter(d => d.category === 'backlog' && !existingIds.has('bd-' + d.id))
+  if (toImport.length === 0) return null
+  const newTickets: Ticket[] = toImport.map(d => ({
+    id: 'bd-' + d.id,
+    key: nextKey(),
+    title: d.content.slice(0, 80),
+    description: d.content,
+    type: 'task' as const,
+    status: 'backlog' as const,
+    priority: (d.priority === 'alta' ? 'high' : d.priority === 'baja' ? 'low' : 'medium') as Ticket['priority'],
+    tags: d.tags,
+    createdAt: d.createdAt,
+    updatedAt: d.createdAt,
+  }))
+  return [...existing, ...newTickets]
+}
+
 // ---- Main Page ----
 
 export default function BacklogPage() {
-  const [tickets, setTickets] = useState<Ticket[]>([])
+  const store = useMemo(() => makeStore<Ticket[]>(KEYS.backlog, []), [])
+  const tickets = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getServerSnapshot)
   const [activeId, setActiveId] = useState<string | null>(null)
   const [showForm, setShowForm] = useState(false)
   const [editTicket, setEditTicket] = useState<Ticket | null>(null)
@@ -57,33 +98,14 @@ export default function BacklogPage() {
   const [filterPriority, setFilterPriority] = useState<TicketPriority | 'all'>('all')
   const [search, setSearch] = useState('')
 
-  useEffect(() => { setTickets(loadTickets()) }, [])
-
-  // Also import "backlog" entries from brain dump
-  useEffect(() => {
-    const dumps = load<{ id: string; content: string; category: string; priority: string; tags: string[]; createdAt: string }[]>(KEYS.brainDump, [])
-    const existing = loadTickets()
-    const existingIds = new Set(existing.map(t => t.id))
-    const toImport = dumps.filter(d => d.category === 'backlog' && !existingIds.has('bd-' + d.id))
-    if (toImport.length === 0) return
-    const newTickets: Ticket[] = toImport.map(d => ({
-      id: 'bd-' + d.id,
-      key: nextKey(),
-      title: d.content.slice(0, 80),
-      description: d.content,
-      type: 'task',
-      status: 'backlog',
-      priority: d.priority === 'alta' ? 'high' : d.priority === 'baja' ? 'low' : 'medium',
-      tags: d.tags,
-      createdAt: d.createdAt,
-      updatedAt: d.createdAt,
-    }))
-    const updated = [...existing, ...newTickets]
-    setTickets(updated)
-    saveTickets(updated)
-  }, [])
-
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
+
+  useEffect(() => {
+    const existing = store.getSnapshot()
+    const dumps = load<BrainDumpEntry[]>(KEYS.brainDump, [])
+    const merged = mergeTicketsWithDumps(existing, dumps)
+    if (merged !== null) store.set(merged)
+  }, [store])
 
   function handleDragStart(e: DragStartEvent) { setActiveId(String(e.active.id)) }
 
@@ -92,11 +114,8 @@ export default function BacklogPage() {
     if (!overId || !activeId) return
     const col = COLUMNS.find(c => c.id === overId)
     if (col) {
-      setTickets(prev => {
-        const updated = prev.map(t => t.id === activeId ? { ...t, status: col.id, updatedAt: new Date().toISOString() } : t)
-        saveTickets(updated)
-        return updated
-      })
+      const updated = tickets.map(t => t.id === activeId ? { ...t, status: col.id, updatedAt: new Date().toISOString() } : t)
+      store.set(updated)
     }
   }
 
@@ -106,11 +125,8 @@ export default function BacklogPage() {
     if (!overId || !activeId) return
     const col = COLUMNS.find(c => c.id === overId)
     if (col) {
-      setTickets(prev => {
-        const updated = prev.map(t => t.id === activeId ? { ...t, status: col.id, updatedAt: new Date().toISOString() } : t)
-        saveTickets(updated)
-        return updated
-      })
+      const updated = tickets.map(t => t.id === activeId ? { ...t, status: col.id, updatedAt: new Date().toISOString() } : t)
+      store.set(updated)
     }
   }
 
@@ -122,23 +138,17 @@ export default function BacklogPage() {
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     }
-    const updated = [ticket, ...tickets]
-    setTickets(updated)
-    saveTickets(updated)
+    store.set([ticket, ...tickets])
     setShowForm(false)
   }
 
   function updateTicket(updated: Ticket) {
-    const list = tickets.map(t => t.id === updated.id ? { ...updated, updatedAt: new Date().toISOString() } : t)
-    setTickets(list)
-    saveTickets(list)
+    store.set(tickets.map(t => t.id === updated.id ? { ...updated, updatedAt: new Date().toISOString() } : t))
     setEditTicket(null)
   }
 
   function deleteTicket(id: string) {
-    const updated = tickets.filter(t => t.id !== id)
-    setTickets(updated)
-    saveTickets(updated)
+    store.set(tickets.filter(t => t.id !== id))
     setEditTicket(null)
   }
 
