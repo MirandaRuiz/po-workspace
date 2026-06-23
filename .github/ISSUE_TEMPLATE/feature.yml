@@ -1,0 +1,104 @@
+name: Product feature
+description: Small, testable product increment
+title: "[POW-XXX] "
+labels:
+  - feature
+body:
+  - type: textarea
+    id: objective
+    attributes:
+      label: Objective
+      description: What user outcome should this task produce?
+      placeholder: The user can create and persist a Brain Dump note.
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Product context
+      description: Why is this task needed and what flow does it belong to?
+    validations:
+      required: true
+
+  - type: textarea
+    id: scope
+    attributes:
+      label: In scope
+      description: List only the behavior included in this issue.
+      placeholder: |
+        - Create note
+        - Save note
+        - Show success state
+    validations:
+      required: true
+
+  - type: textarea
+    id: out_of_scope
+    attributes:
+      label: Out of scope
+      description: Explicitly list what should not be built in this issue.
+      placeholder: |
+        - AI categorization
+        - Voice capture
+        - Nested categories
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Write observable, testable criteria.
+      placeholder: |
+        - Given valid note content, when the user saves, then the note appears in the list.
+        - The note remains after page refresh.
+        - Empty content cannot be saved.
+        - A clear error is shown if persistence fails.
+    validations:
+      required: true
+
+  - type: textarea
+    id: states
+    attributes:
+      label: Required UI states
+      value: |
+        - Loading:
+        - Empty:
+        - Success:
+        - Error:
+
+  - type: textarea
+    id: data
+    attributes:
+      label: Data and model impact
+      description: Entities, fields, migrations, APIs, or permissions involved.
+
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Technical constraints
+      description: Existing components to reuse, files not to touch, or libraries not to add.
+
+  - type: textarea
+    id: testing
+    attributes:
+      label: Verification steps
+      placeholder: |
+        1. Open Brain Dump.
+        2. Enter a note.
+        3. Save it.
+        4. Refresh the page.
+        5. Confirm the note still appears.
+    validations:
+      required: true
+
+  - type: textarea
+    id: done
+    attributes:
+      label: Definition of Done
+      value: |
+        - [ ] Acceptance criteria pass
+        - [ ] Data persists
+        - [ ] Loading, empty, and error states are covered
+        - [ ] No unrelated files were changed
+        - [ ] Tests and checks pass
+        - [ ] Documentation is updated
